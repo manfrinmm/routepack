@@ -1,0 +1,21 @@
+name: RoutePack CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backend
+        run: |
+          docker compose --env-file .env.example build api
+          docker compose --env-file .env.example run --rm -e RAILS_ENV=test api sh -c 'ruby bin/rails db:prepare && bundle exec rspec && ruby bin/rails zeitwerk:check'
+      - name: Frontend
+        run: docker compose --env-file .env.example run --rm --build --no-deps frontend sh -c 'npm ci && npm run build && npm run lint'
+      - name: Stop Compose
+        if: always()
+        run: docker compose --env-file .env.example down

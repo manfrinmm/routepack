@@ -1,0 +1,95 @@
+x-backend: &backend
+  image: routepack-api:development
+  build: ./api
+  environment:
+    POSTGRES_DB: ${POSTGRES_DB:?Configure POSTGRES_DB}
+    POSTGRES_USER: ${POSTGRES_USER:?Configure POSTGRES_USER}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}
+    REDIS_URL: redis://redis:6379/0
+    RAILS_ENV: development
+    GOOGLE_MAPS_SERVER_KEY: ${GOOGLE_MAPS_SERVER_KEY:-}
+    GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+    GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+    ROUTEPACK_TOTAL_TIMEOUT_S: ${ROUTEPACK_TOTAL_TIMEOUT_S:-90}
+    ROUTEPACK_SOLVER_TIMEOUT_S: ${ROUTEPACK_SOLVER_TIMEOUT_S:-20}
+    ROUTEPACK_MAX_ATTEMPTS: ${ROUTEPACK_MAX_ATTEMPTS:-3}
+    ROUTEPACK_PUBLIC_URL: ${ROUTEPACK_PUBLIC_URL:-}
+    ROUTEPACK_MAIL_FROM: ${ROUTEPACK_MAIL_FROM:-}
+    SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  volumes:
+    - ./api:/app
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  frontend:
+    build: ./frontend
+    environment:
+      VITE_GOOGLE_MAPS_BROWSER_KEY: ${VITE_GOOGLE_MAPS_BROWSER_KEY:-}
+    command: sh -c 'npm ci && npm run dev -- --host 0.0.0.0'
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_dependencies:/app/node_modules
+    depends_on:
+      - api
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    <<: *backend
+    command: sh -c 'SKIP_TEST_DATABASE=1 ruby bin/rails db:prepare && exec ruby bin/rails server -b 0.0.0.0'
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/up"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  worker:
+    <<: *backend
+    command: bundle exec sidekiq
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Configure POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Configure POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4-bookworm
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres_data:
+  redis_data:
+  frontend_dependencies:

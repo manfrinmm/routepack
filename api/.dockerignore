@@ -1,0 +1,6 @@
+.env*
+config/master.key
+config/credentials/*.key
+log
+tmp
+storage

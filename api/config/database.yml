@@ -1,0 +1,20 @@
+default: &default
+  adapter: postgis
+  encoding: unicode
+  schema_search_path: public
+  host: <%= ENV.fetch("POSTGRES_HOST", "db").to_json %>
+  username: <%= ENV["POSTGRES_USER"].to_json %>
+  password: <%= ENV["POSTGRES_PASSWORD"].to_json %>
+  max_connections: <%= ENV.fetch("RAILS_MAX_THREADS", 5) %>
+
+development:
+  <<: *default
+  database: <%= ENV.fetch("POSTGRES_DB", "routepack_development").to_json %>
+
+test:
+  <<: *default
+  database: routepack_test
+
+production:
+  <<: *default
+  url: <%= ENV["DATABASE_URL"].to_json %>
