@@ -18,6 +18,7 @@ Rails.application.routes.draw do
     end
     post "webhooks/orders", to: "webhooks#orders"
     post "addresses/:id/geocode", to: "catalog#geocode", defaults: { catalog: "addresses" }
+    get "postal-codes/:zip_code", to: "postal_codes#show"
     post "orders/imports", to: "imports#create"
     resources :imports, only: :show
     resource :organization, only: %i[show update] do

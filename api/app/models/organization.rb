@@ -14,8 +14,8 @@ class Organization < ApplicationRecord
 
   def valid_depot
     return unless will_save_change_to_depot_address_id? && depot_address_id
-    return if depot_address&.organization_id == id && depot_address.ready?
+    return if depot_address&.organization_id == id
 
-    errors.add(:depot_address_id, "deve ser um endereço confirmado da empresa")
+    errors.add(:depot_address_id, "deve pertencer à empresa")
   end
 end

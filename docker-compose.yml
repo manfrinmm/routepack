@@ -50,6 +50,8 @@ services:
     command: sh -c 'SKIP_TEST_DATABASE=1 ruby bin/rails db:prepare && exec ruby bin/rails server -b 0.0.0.0'
     ports:
       - "127.0.0.1:${API_PORT:-3000}:3000"
+    tmpfs:
+      - /app/tmp/pids
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/up"]
       interval: 5s

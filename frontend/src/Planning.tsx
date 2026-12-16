@@ -6,6 +6,7 @@ import { api } from './api'
 import type { Session } from './api'
 import { RouteMap } from './RouteMap'
 import { ManualAdjustment } from './ManualAdjustment'
+import { addressSchema } from './address'
 
 const planSchema = z.object({ id: z.number(), name: z.string(), planning_date: z.string() })
 const selectionSchema = planSchema.extend({ order_ids: z.array(z.number()), vehicle_ids: z.array(z.number()) })
@@ -20,7 +21,9 @@ const metric = z.union([z.number(), z.string()])
 const detailSchema = versionSchema.extend({
   snapshot: z.object({
     depot: z.object({ latitude: z.number(), longitude: z.number() }),
-    orders: z.array(z.object({ id: z.number(), address: z.object({ id: z.number() }),
+    orders: z.array(z.object({ id: z.number(), order_number: z.string().optional(), address: z.object({
+      id: z.number(), street: z.string().optional(), number: z.string().optional(), city: z.string().optional(),
+    }),
       items: z.array(z.object({ id: z.number(), package_name: z.string() })) })),
     vehicles: z.array(z.object({ id: z.number(), plate: z.string() })),
   }),
@@ -58,6 +61,8 @@ export function Planning({ session }: { session: Session }) {
   const [confirmPartial, setConfirmPartial] = useState(false)
   const dispatch = session.role === 'dispatch'
   const canApprove = session.role === 'coordinator' || session.role === 'administrator'
+  const depot = useQuery({ queryKey: ['depot'], queryFn: () => api('/organization/depot', addressSchema.nullable()), enabled: !dispatch,
+    refetchInterval: (query) => query.state.data?.geocoding_status === 'pending' ? 5_000 : false })
   const plans = useQuery({ queryKey: ['plans'], queryFn: () => api('/plannings', z.array(planSchema)), enabled: !dispatch })
   const selection = useQuery({ queryKey: ['planning', planningId], queryFn: () => api(`/plannings/${planningId}`, selectionSchema), enabled: !!planningId })
   const orders = useQuery({ queryKey: ['planning-orders'], queryFn: () => api('/orders', z.array(orderSchema)), enabled: !!planningId })
@@ -133,13 +138,17 @@ export function Planning({ session }: { session: Session }) {
   }
 
   return <>
+    <div className="page-heading"><div><p className="eyebrow">{dispatch ? 'Expedição' : 'Roteirização'}</p>
+      <h1>{dispatch ? 'Romaneio' : 'Planejamentos'}</h1>
+      <p className="muted">{dispatch ? 'Consulte as versões aprovadas e gere o romaneio de entrega.' : 'Selecione os pedidos e a frota, execute a otimização e compare as rotas.'}</p>
+    </div></div>
     {!dispatch && <section className="card">
-      <h1>Planejamentos</h1>
+      <h2>Criar planejamento</h2>
       <form onSubmit={create}><div className="fields">
         <label>Nome <input name="name" required /></label>
         <label>Data <input name="planning_date" type="date" required /></label>
       </div><button disabled={write.isPending}>Criar planejamento</button></form>
-      <ul>{plans.data?.map((plan) => <li key={plan.id}><button className="secondary" aria-pressed={planningId === plan.id}
+      <ul className="choice-list">{plans.data?.map((plan) => <li key={plan.id}><button className="secondary" aria-pressed={planningId === plan.id}
         onClick={() => selectPlanning(plan.id)}>{plan.name} · {plan.planning_date}</button></li>)}</ul>
     </section>}
     {selection.data && <section className="card">
@@ -156,18 +165,23 @@ export function Planning({ session }: { session: Session }) {
             onChange={(event) => toggle('vehicles', item.id, event.target.checked)} />{item.plate}{!item.active && ' (inativo)'}</label>
         })}</fieldset>
       </div>
-      <button disabled={write.isPending} onClick={() => write.mutate({ suffix: `/plannings/${planningId}/optimize` })}>Executar otimização</button>
+      {depot.isPending && <p role="status">Verificando depósito…</p>}
+      {depot.data !== undefined && !depot.data?.ready &&
+        <p className="notice" role="status">Para executar a otimização, um administrador precisa cadastrar e confirmar as coordenadas do depósito.</p>}
+      <button disabled={write.isPending || !depot.data?.ready} onClick={() => write.mutate({ suffix: `/plannings/${planningId}/optimize` })}>Executar otimização</button>
     </section>}
     {(dispatch || planningId) && <section className="card">
       <h2>{dispatch ? 'Versões aprovadas' : 'Histórico de versões'}</h2>
       {versions.data?.length === 0 && <p>Nenhuma versão.</p>}
-      <ul>{versions.data?.map((version) => <li key={version.id}><button className="secondary"
+      <ul className="choice-list">{versions.data?.map((version) => <li key={version.id}><button className="secondary"
         aria-pressed={versionId === version.id} onClick={() => { setVersionId(version.id); setComparisonId(undefined); setConfirmPartial(false) }}>
         Planejamento #{version.planning_id} · Versão {version.number} · {statuses[version.status]} {version.approved_at && '· Aprovada'}
       </button></li>)}</ul>
     </section>}
     {detail.data && <section className="card">
-      <h2>Versão {detail.data.number} · {statuses[detail.data.status]}</h2>
+      <div className="actions space-between"><h2>Versão {detail.data.number}</h2>
+        <span className="badge" data-tone={detail.data.status === 'complete' ? 'success' : 'warning'}>{statuses[detail.data.status]}</span></div>
+      {detail.data.status === 'processing' && <p className="notice" role="status">Otimizando rotas. O resultado será atualizado automaticamente.</p>}
       {detail.data.error && <p role="alert">{detail.data.error}</p>}
       <div className="actions">
         {!dispatch && detail.data.status !== 'processing' && <button className="secondary" disabled={write.isPending}
@@ -184,7 +198,11 @@ export function Planning({ session }: { session: Session }) {
             {selectedExport === null ? 'Gerando romaneio…' : 'Gerar romaneio CSV'}</button>)}
       </div>
       {detail.data.result && <>
-        <p>{number.format(Number(detail.data.result.total_distance_km))} km · {number.format(Number(detail.data.result.total_travel_time_min))} min · {money.format(Number(detail.data.result.total_cost))}</p>
+        <dl className="metrics">
+          <div><dt>Distância total</dt><dd>{number.format(Number(detail.data.result.total_distance_km))} km</dd></div>
+          <div><dt>Tempo estimado</dt><dd>{number.format(Number(detail.data.result.total_travel_time_min))} min</dd></div>
+          <div><dt>Custo estimado</dt><dd>{money.format(Number(detail.data.result.total_cost))}</dd></div>
+        </dl>
         {!dispatch && <label>Comparar com outra versão
           <select value={comparisonId ?? ''} onChange={(event) => setComparisonId(Number(event.target.value) || undefined)}>
             <option value="">Selecione</option>
@@ -200,22 +218,27 @@ export function Planning({ session }: { session: Session }) {
         {!dispatch && ['complete', 'partial'].includes(detail.data.status) && <ManualAdjustment key={versionId}
           vehicles={detail.data.snapshot.vehicles}
           items={detail.data.snapshot.orders.flatMap((order) => order.items.map((item) =>
-            ({ id: item.id, orderId: order.id, addressId: order.address.id, label: item.package_name })))}
+            ({ id: item.id, orderNumber: order.order_number ?? `#${order.id}`, addressId: order.address.id, label: item.package_name })))}
           initial={detail.data.result.routes.flatMap((route) => route.stops.flatMap((stop) =>
             stop.orders.flatMap((order) => order.packages.map((item) => ({ vehicle_id: route.vehicle_id,
               order_item_id: item.order_item_id, package_quantity: item.package_quantity, sequence: stop.sequence })))))}
           busy={write.isPending} onSubmit={(routes) => write.mutate({ suffix: `/planning-versions/${versionId}/adjustments`, body: { routes } })} />}
-        {detail.data.result.routes.map((route) => <article key={route.vehicle_id}>
-          <h3>Veículo #{route.vehicle_id}</h3>
+        {detail.data.result.routes.map((route) => <article className="route-card" key={route.vehicle_id}>
+          <h3>Veículo {detail.data.snapshot.vehicles.find((vehicle) => vehicle.id === route.vehicle_id)?.plate ?? `#${route.vehicle_id}`}</h3>
           <p>{number.format(Number(route.total_weight_kg))} kg ({number.format(Number(route.weight_occupancy_pct))}%) ·
             {' '}{number.format(Number(route.total_volume_m3))} m³ ({number.format(Number(route.volume_occupancy_pct))}%) ·
             {' '}{number.format(Number(route.total_distance_km))} km ·
             {' '}{number.format(Number(route.estimated_travel_time_min))} min · {money.format(Number(route.estimated_cost))}</p>
           {route.geometry_error && <p>{route.geometry_error}</p>}
           {route.encoded_polylines && <RouteMap paths={route.encoded_polylines} depot={detail.data.snapshot.depot} />}
-          <ol>{route.stops.map((stop) => <li key={stop.address_id}>Endereço #{stop.address_id}
-            <ul>{stop.orders.map((order) => <li key={order.order_id}>Pedido #{order.order_id}: {order.packages.map((item) =>
-              `${item.package_quantity} × ${item.package_name}`).join(', ')}</li>)}</ul></li>)}</ol>
+          <ol className="stops">{route.stops.map((stop) => {
+            const address = detail.data.snapshot.orders.find((order) => order.address.id === stop.address_id)?.address
+            return <li key={stop.address_id}><strong>{address?.street ? `${address.street}, ${address.number} · ${address.city}` : `Endereço #${stop.address_id}`}</strong>
+              <ul>{stop.orders.map((order) => <li key={order.order_id}>
+                Pedido {detail.data.snapshot.orders.find((entry) => entry.id === order.order_id)?.order_number ?? `#${order.order_id}`}: {order.packages.map((item) =>
+                  `${item.package_quantity} × ${item.package_name}`).join(', ')}
+              </li>)}</ul></li>
+          })}</ol>
         </article>)}
         {detail.data.result.unallocated_orders.length > 0 && <><h3>Pendências</h3><ul>
           {detail.data.result.unallocated_orders.map((item) => <li key={item.order_item_id}>
@@ -224,7 +247,7 @@ export function Planning({ session }: { session: Session }) {
         </ul></>}
       </>}
     </section>}
-    {[plans.error, selection.error, orders.error, vehicles.error, versions.error, detail.error, comparison.error, write.error, exportCsv.error, exportResult.error].map((error, index) =>
+    {[depot.error, plans.error, selection.error, orders.error, vehicles.error, versions.error, detail.error, comparison.error, write.error, exportCsv.error, exportResult.error].map((error, index) =>
       error && <p key={index} role="alert">{error.message}</p>)}
   </>
 }

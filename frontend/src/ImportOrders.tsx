@@ -20,7 +20,9 @@ export function ImportOrders({ csrf }: { csrf: string }) {
   const result = useQuery({ queryKey: ['import', id], enabled: id !== undefined,
     queryFn: async () => {
       const data = await api(`/imports/${id}`, batch)
-      if (data.status !== 'processing') await cache.invalidateQueries({ queryKey: ['catalog', 'orders'] })
+      if (data.status !== 'processing') {
+        await Promise.all(['orders', 'planning-orders', 'dashboard'].map((key) => cache.invalidateQueries({ queryKey: [key] })))
+      }
       return data
     },
     refetchInterval: (query) => query.state.data?.status === 'processing' ? 2_000 : false,
@@ -33,7 +35,7 @@ export function ImportOrders({ csrf }: { csrf: string }) {
 
   return <section className="card">
     <h2>Importar pedidos</h2>
-    <p>Use endereços e apresentações já cadastrados. As quantidades em unidades devem ser múltiplas da apresentação.</p>
+    <p className="muted">Use os IDs dos destinos e das embalagens já cadastrados. As quantidades em unidades devem corresponder a embalagens inteiras.</p>
     <form onSubmit={submit}>
       <label>Arquivo CSV ou XLSX <input type="file" accept=".csv,.xlsx" name="file" required /></label>
       <button disabled={upload.isPending}>Importar</button>

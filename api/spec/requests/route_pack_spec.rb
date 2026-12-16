@@ -34,6 +34,93 @@ RSpec.describe "Fluxo do RoutePack", type: :request do
     expect(response).to have_http_status(:unprocessable_content)
   end
 
+  it "consulta o CEP no contexto autenticado e distingue entrada inválida, ausência e indisponibilidade" do
+    sign_in("planner")
+    allow(BrasilCep).to receive(:lookup).with("01001000").and_return(street: "Praça da Sé", district: "Sé", city: "São Paulo", state: "SP")
+    allow(BrasilCep).to receive(:lookup).with("00000000").and_raise(BrasilCep::NotFound)
+    allow(BrasilCep).to receive(:lookup).with("11111111").and_raise(BrasilCep::Unavailable)
+
+    get "/api/v1/postal-codes/01001-000"
+    expect(response).to have_http_status(:ok)
+    expect(body).to include("street" => "Praça da Sé", "city" => "São Paulo")
+    get "/api/v1/postal-codes/123"
+    expect(response).to have_http_status(:bad_request)
+    get "/api/v1/postal-codes/00000000"
+    expect(response).to have_http_status(:not_found)
+    get "/api/v1/postal-codes/11111111"
+    expect(response).to have_http_status(:service_unavailable)
+  end
+
+  it "grava o destino junto do pedido e converte kg exatos de várias embalagens sem arredondar" do
+    sign_in("planner")
+    product = organization.products.create!(name: "Produto", sku: "P")
+    box = product.product_packages.create!(name: "Caixa", units_per_package: 1, weight_kg: "0.1", length_m: 1, width_m: 1, height_m: 1)
+    bag = product.product_packages.create!(name: "Saco", units_per_package: 1, weight_kg: 10, length_m: 1, width_m: 1, height_m: 1)
+    address = { street: "Rua A", number: "1", city: "Cidade", state: "SP", zip_code: "00000000" }
+    address_for(Organization.create!(name: "Outra empresa"))
+    items = [{ product_package_id: box.id, total_weight_kg: "0.3" }, { product_package_id: bag.id, total_weight_kg: "20" }]
+
+    post "/api/v1/orders", params: { order: { order_number: "P1", address: address, items: items } }, headers: @csrf, as: :json
+    expect(response).to have_http_status(:created)
+    first = body
+    expect(first.fetch("items").pluck("package_quantity")).to eq([3, 2])
+    expect(first.fetch("address")).to include("street" => "Rua A", "ready" => false)
+
+    post "/api/v1/orders", params: { order: { order_number: "P2", address: address.merge(zip_code: "00000-000"), items: items } },
+      headers: @csrf, as: :json
+    expect(response).to have_http_status(:created)
+    expect(body.fetch("address_id")).to eq(first.fetch("address_id"))
+
+    expect do
+      post "/api/v1/orders", params: { order: { order_number: "P3", address: address.merge(number: "3"),
+        items: [{ product_package_id: bag.id, total_weight_kg: "25" }] } }, headers: @csrf, as: :json
+    end.not_to change(Address, :count)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(body.dig("details", "items").join).to match(/20.*30/)
+
+    item_id = first.dig("items", 0, "id")
+    patch "/api/v1/orders/#{first.fetch('id')}", params: { order: { address: address.merge(number: "2"),
+      items: [{ id: item_id }, { id: first.dig("items", 1, "id"), _destroy: true }] } }, headers: @csrf, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(body.fetch("items").pluck("id")).to eq([item_id])
+    expect(body.dig("address", "number")).to eq("2")
+    expect(Address.find(first.fetch("address_id")).number).to eq("1")
+  end
+
+  it "salva o novo depósito pendente sem usar o anterior e exige coordenadas confirmadas para planejar" do
+    sign_in("administrator")
+    old_depot = address_for(organization)
+    organization.update!(depot_address: old_depot)
+    planning = organization.plannings.create!(name: "Plano", planning_date: Date.current, created_by: user)
+    depot = { street: "Rua Nova", number: "12", city: "Cidade", state: "SP", zip_code: "00000000" }
+    patch "/api/v1/organization", params: { organization: { name: "Empresa nova", depot_address: depot } }, headers: @csrf, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(body).to include("name" => "Empresa nova")
+    expect(body.fetch("depot_address")).to include("street" => "Rua Nova", "ready" => false)
+    depot_id = body.fetch("depot_address_id")
+    expect(depot_id).not_to eq(old_depot.id)
+    expect(old_depot.reload).to be_ready
+
+    post "/api/v1/plannings/#{planning.id}/optimize", headers: @csrf, as: :json
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(body.fetch("error")).to include("depósito")
+
+    patch "/api/v1/organization", params: { organization: { depot_address: depot.merge(coordinates: { latitude: -23, longitude: -46 }) } },
+      headers: @csrf, as: :json
+    expect(response).to have_http_status(:ok), response.body
+    expect(body.fetch("depot_address")).to include("id" => depot_id, "ready" => true)
+
+    product = organization.products.create!(name: "Produto", sku: "P")
+    package = product.product_packages.create!(name: "Caixa", units_per_package: 1, weight_kg: 10, length_m: 1, width_m: 1, height_m: 1)
+    planning.orders << organization.orders.create!(order_number: "P1", address: address_for(organization, number: "2"),
+      items_attributes: [{ product_package: package, package_quantity: 1 }])
+    planning.vehicles << organization.vehicles.create!(plate: "ABC1234", type: "Van", max_payload_kg: 200,
+      internal_length_m: 2, internal_width_m: 2, internal_height_m: 2, cost_per_km: 4)
+    post "/api/v1/plannings/#{planning.id}/optimize", headers: @csrf, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(body.dig("snapshot", "depot", "id")).to eq(depot_id)
+  end
+
   it "preserva o snapshot, processa via adaptadores e só aprova parcial com confirmação" do
     sign_in("administrator")
     depot = address_for(organization)

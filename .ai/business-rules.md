@@ -4,14 +4,14 @@ Resumo do MVP conforme a [arquitetura proposta](../arquitetura_routepack.md) e a
 
 ## Depósito, destinos e frota — RE-001 a RE-003, RE-014
 
-- Cada empresa tem um depósito padrão geocodificado. Todas as rotas saem dele e retornam a ele. Sem depósito válido, não iniciar o cálculo.
+- Cada empresa pode cadastrar um depósito padrão em Administração. Todas as novas rotas saem dele e retornam a ele. Um depósito novo ou alterado pode ser salvo pendente; sem coordenadas confirmadas, não iniciar novos cálculos. Versões históricas conservam o depósito do seu snapshot.
 - Cada pedido aponta para um único `address_id` da mesma empresa. Destinos sem coordenadas confiáveis ficam pendentes; endereços imprecisos exigem revisão.
 - O usuário seleciona os veículos candidatos ativos. O motor pode usar um subconjunto, mas não incluir outros veículos. Cada veículo utilizado faz no máximo uma viagem por planejamento, sem retorno intermediário para recarga.
 - Prefira alocar pedidos do mesmo endereço no mesmo veículo sem violar as restrições obrigatórias. Dentro de cada rota, agrupe todos os pedidos com o mesmo `address_id` em uma única parada.
 
 ## Embalagens e capacidade — RE-004 a RE-009
 
-- Cada item define sua apresentação comercial e uma quantidade inteira positiva de embalagens. Se a quantidade importada em unidades não for múltipla de `units_per_package`, rejeite sem arredondar.
+- Cada item define sua embalagem e uma quantidade inteira positiva. No pedido manual, um mesmo produto pode aparecer em várias embalagens. O peso total de cada linha deve ser múltiplo exato de `weight_kg`; rejeite sem arredondar. Se a quantidade importada em unidades não for múltipla de `units_per_package`, rejeite também.
 - Some peso e volume por embalagem multiplicados pela quantidade. O volume unitário e o volume interno útil do veículo são calculados por comprimento × largura × altura. Cada rota respeita os dois limites simultaneamente, sem fator arbitrário de aproveitamento.
 - Se pelo menos um veículo candidato comportar o pedido inteiro em peso **e** volume, trate-o como indivisível, mesmo que não sobre capacidade após alocar outros pedidos.
 - Se nenhum candidato comportar o pedido inteiro, permita distribuir embalagens inteiras sem alterar a apresentação. Por item, a quantidade alocada mais a não alocada deve corresponder exatamente à quantidade pedida.

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 type Vehicle = { id: number; plate: string }
-type Item = { id: number; orderId: number; addressId: number; label: string }
+type Item = { id: number; orderNumber: string; addressId: number; label: string }
 type Allocation = { vehicle_id: number; order_item_id: number; package_quantity: number; sequence: number }
 type Destination = { address_id: number; packages: { order_item_id: number; package_quantity: number }[] }
 export type AdjustmentRoute = { vehicle_id: number; stops: Destination[] }
@@ -47,19 +47,19 @@ export function ManualAdjustment({ vehicles, items, initial, busy, onSubmit }: {
     onSubmit([...groups].map(([vehicle_id, stops]) => ({ vehicle_id, stops: [...stops.values()] })))
   }
 
-  return <details>
+  return <details className="adjustment">
     <summary>Ajustar alocação e ordem de paradas</summary>
     <form onSubmit={save}>
-      <p>Altere o veículo, a quantidade ou a ordem. Linhas do mesmo endereço no mesmo veículo formam uma parada.</p>
+      <p className="muted">Altere o veículo, a quantidade ou a ordem. Linhas do mesmo endereço no mesmo veículo formam uma parada.</p>
       {lines.map((line) => <fieldset className="fields" key={line.id}>
         <legend>Alocação</legend>
         <label>Veículo <select value={line.vehicle_id} onChange={(event) => update(line.id, { vehicle_id: Number(event.target.value) })}>
           {vehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.plate}</option>)}
         </select></label>
         <label>Item <select value={line.order_item_id} onChange={(event) => update(line.id, { order_item_id: Number(event.target.value) })}>
-          {items.map((item) => <option value={item.id} key={item.id}>Pedido #{item.orderId} · {item.label}</option>)}
+          {items.map((item) => <option value={item.id} key={item.id}>Pedido {item.orderNumber} · {item.label}</option>)}
         </select></label>
-        <label>Quantidade <input type="number" min="1" step="1" value={line.package_quantity} required
+        <label>Quantidade de embalagens <input type="number" min="1" step="1" value={line.package_quantity} required
           onChange={(event) => update(line.id, { package_quantity: Number(event.target.value) })} /></label>
         <label>Ordem da parada <input type="number" min="1" step="1" value={line.sequence} required
           onChange={(event) => update(line.id, { sequence: Number(event.target.value) })} /></label>

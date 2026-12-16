@@ -23,4 +23,8 @@ class Address < ApplicationRecord
     { id: id, street: street, number: number, complement: complement, city: city, state: state,
       zip_code: zip_code, latitude: latitude, longitude: longitude, ready: ready? }
   end
+
+  def details
+    snapshot.merge(district: district, geocoding_status: geocoding_status)
+  end
 end

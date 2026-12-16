@@ -48,18 +48,125 @@ paths:
         - $ref: '#/components/parameters/Csrf'
       responses:
         '204': { description: Sessão encerrada. }
+  /postal-codes/{zip_code}:
+    get:
+      summary: Consultar endereço por CEP na BrasilAPI
+      parameters:
+        - in: path
+          name: zip_code
+          required: true
+          schema: { type: string, pattern: '^[0-9]{5}-?[0-9]{3}$' }
+      responses:
+        '200':
+          description: Dados para preenchimento do endereço. Campos nulos ou vazios podem ser preenchidos manualmente. Não confirma coordenadas.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [zip_code, street, district, city, state]
+                properties:
+                  zip_code: { type: string }
+                  street: { type: [string, 'null'] }
+                  district: { type: [string, 'null'] }
+                  city: { type: [string, 'null'] }
+                  state: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /organization:
+    get:
+      responses:
+        '200': { description: Dados da empresa com depot_address (ou nulo), coordenadas e estado de geocodificação. }
+    patch:
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization]
+              properties:
+                organization:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    document: { type: [string, 'null'] }
+                    depot_address: { $ref: '#/components/schemas/AddressInput' }
+      responses:
+        '200': { description: Empresa e depósito atualizados. O depósito pode estar pendente e, nesse caso, impede nova otimização até confirmação. }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /organization/depot:
+    get:
+      responses:
+        '200': { description: Endereço do depósito ou nulo, com o estado de geocodificação e o campo ready. }
+    put:
+      summary: Vincular um endereço já confirmado (contrato legado)
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address_id]
+              properties:
+                address_id: { type: integer }
+      responses:
+        '200': { description: Depósito vinculado. }
+        '422': { $ref: '#/components/responses/Error' }
   /orders:
     get:
       responses:
-        '200': { description: Pedidos da empresa e seus itens. }
+        '200': { description: Pedidos da empresa com endereço de entrega e itens. }
     post:
       parameters:
         - $ref: '#/components/parameters/Csrf'
       requestBody:
         $ref: '#/components/requestBodies/Order'
       responses:
-        '201': { description: Pedido criado. }
+        '201': { description: Pedido criado com address e itens com package_quantity e total_weight_kg. }
         '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      responses:
+        '200': { description: Pedido com endereço, estado de geocodificação e itens. }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order]
+              properties:
+                order:
+                  type: object
+                  properties:
+                    order_number: { type: string }
+                    address: { $ref: '#/components/schemas/AddressInput' }
+                    address_id: { type: integer, description: Alternativa legada a address. }
+                    items:
+                      type: array
+                      items:
+                        allOf:
+                          - $ref: '#/components/schemas/OrderItemInput'
+                          - type: object
+                            properties:
+                              id: { type: integer, description: ID existente para edição. Omitir ao adicionar item. }
+                              _destroy: { type: boolean, description: Remover o item identificado por id. }
+      responses:
+        '200': { description: Pedido atualizado. Itens omitidos não são removidos. }
         '422': { $ref: '#/components/responses/Error' }
   /orders/imports:
     post:
@@ -89,7 +196,7 @@ paths:
       security:
         - webhookToken: []
       requestBody:
-        $ref: '#/components/requestBodies/Order'
+        $ref: '#/components/requestBodies/LegacyOrder'
       responses:
         '201': { description: Pedido criado na empresa da integração. }
         '401': { $ref: '#/components/responses/Error' }
@@ -220,25 +327,78 @@ components:
       content:
         application/json:
           schema:
-            type: object
-            required: [order]
-            properties:
-              order:
-                type: object
-                required: [order_number, address_id, items]
+            oneOf:
+              - type: object
+                required: [order]
                 properties:
-                  order_number: { type: string }
-                  address_id: { type: integer }
-                  items:
-                    type: array
-                    minItems: 1
-                    items:
-                      type: object
-                      required: [product_package_id, package_quantity]
-                      properties:
-                        product_package_id: { type: integer }
-                        package_quantity: { type: integer, minimum: 1 }
+                  order:
+                    type: object
+                    required: [order_number, address, items]
+                    not: { required: [address_id] }
+                    properties:
+                      order_number: { type: string }
+                      address: { $ref: '#/components/schemas/AddressInput' }
+                      items:
+                        type: array
+                        minItems: 1
+                        items:
+                          allOf:
+                            - $ref: '#/components/schemas/OrderItemInput'
+                            - required: [product_package_id]
+                              anyOf:
+                                - required: [total_weight_kg]
+                                - required: [package_quantity]
+              - $ref: '#/components/schemas/LegacyOrderInput'
+    LegacyOrder:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LegacyOrderInput' }
   schemas:
+    LegacyOrderInput:
+      type: object
+      required: [order]
+      properties:
+        order:
+          type: object
+          required: [order_number, address_id, items]
+          not: { required: [address] }
+          properties:
+            order_number: { type: string }
+            address_id: { type: integer }
+            items:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [product_package_id, package_quantity]
+                properties:
+                  product_package_id: { type: integer }
+                  package_quantity: { type: integer, minimum: 1 }
+    AddressInput:
+      type: object
+      required: [zip_code, street, number, city, state]
+      properties:
+        zip_code: { type: string }
+        street: { type: string }
+        number: { type: string }
+        complement: { type: [string, 'null'] }
+        district: { type: [string, 'null'] }
+        city: { type: string }
+        state: { type: string }
+        coordinates:
+          type: object
+          required: [latitude, longitude]
+          properties:
+            latitude: { type: number, minimum: -90, maximum: 90 }
+            longitude: { type: number, minimum: -180, maximum: 180 }
+    OrderItemInput:
+      type: object
+      not: { required: [total_weight_kg, package_quantity] }
+      properties:
+        product_package_id: { type: integer }
+        total_weight_kg: { type: [string, number], description: Peso decimal positivo e múltiplo exato do peso de uma embalagem. }
+        package_quantity: { type: integer, minimum: 1, description: Alternativa legada a total_weight_kg. }
     Version:
       type: object
       required: [id, planning_id, number, status, source, snapshot, result]

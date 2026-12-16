@@ -13,6 +13,8 @@ docker compose up --build --wait
 
 O frontend abre em `http://localhost:5173` e consome a API pelo proxy do Vite. A API fica disponível diretamente em `http://localhost:3000`; `GET /up` verifica a inicialização. O Compose de desenvolvimento publica as portas apenas no loopback.
 
+O Compose mantém o arquivo de PID do Rails em um diretório temporário do contêiner da API, para que um encerramento abrupto não impeça a próxima inicialização.
+
 Para criar a primeira empresa, defina `ROUTEPACK_ORGANIZATION`, `ROUTEPACK_ADMIN_EMAIL` e `ROUTEPACK_ADMIN_PASSWORD` no ambiente local e execute:
 
 ```powershell
@@ -20,7 +22,11 @@ docker compose run --rm -e ROUTEPACK_ORGANIZATION -e ROUTEPACK_ADMIN_EMAIL -e RO
 Remove-Item Env:\ROUTEPACK_ADMIN_PASSWORD
 ```
 
-Cadastre e confirme o endereço do depósito em **Endereços** e marque-o como padrão. Cadastre produtos, apresentações, veículos e pedidos. Em **Planejamentos**, selecione os candidatos e execute uma otimização. O resultado aparece no histórico. Administradores e coordenadores podem aprovar versões; versões parciais exigem confirmação explícita. A expedição tem acesso apenas às versões aprovadas.
+Cadastre o endereço em **Administração → Dados da empresa → Endereço do depósito**. As novas rotas partem do depósito e retornam a ele; a otimização fica bloqueada até as coordenadas serem confirmadas. Cadastre os produtos, suas embalagens e a frota. Em **Pedidos**, informe o número, o endereço de entrega e os itens. Selecione o produto pelo nome e a embalagem desejada e informe o total em kg da linha. É possível adicionar outras embalagens do mesmo produto, mas cada peso precisa corresponder a embalagens inteiras.
+
+Nos formulários de pedido e depósito, use **Consultar CEP** para preencher os dados disponíveis na BrasilAPI. Confira o endereço e informe número e complemento. A consulta é opcional: se falhar ou retornar dados incompletos, preencha manualmente. As coordenadas continuam sendo confirmadas separadamente, por geocodificação ou revisão manual.
+
+Em **Planejamentos**, selecione os candidatos e execute uma otimização. O resultado aparece no histórico. Administradores e coordenadores podem aprovar versões; versões parciais exigem confirmação explícita. A expedição tem acesso apenas às versões aprovadas.
 
 ## Google Maps e SMTP
 
@@ -33,9 +39,9 @@ Os limites iniciais são 90 s por execução, 20 s por chamada ao solver e até 
 
 ## Integrações de pedidos
 
-**Arquivo:** importe um CSV UTF-8 ou XLSX com primeira linha `order_number,address_id,product_package_id,quantity,quantity_type`. Use `packages` para embalagens ou `units` para unidades. Endereço e apresentação devem existir na empresa; use o mesmo endereço nas linhas do mesmo pedido. Cada pedido é atômico: um item inválido rejeita todo o pedido, sem impedir outros pedidos do mesmo arquivo. Limites: 2 MB, 5.000 itens.
+**Arquivo:** importe um CSV UTF-8 ou XLSX com primeira linha `order_number,address_id,product_package_id,quantity,quantity_type`. Use `packages` para embalagens ou `units` para unidades. Endereço e embalagem devem existir na empresa; os IDs aparecem em **Pedidos** e nas embalagens em **Produtos**. Use o mesmo endereço nas linhas do mesmo pedido. Cada pedido é atômico: um item inválido rejeita todo o pedido, sem impedir outros pedidos do mesmo arquivo. Limites: 2 MB, 5.000 itens.
 
-**Webhook:** crie a integração na área de administração. Envie `POST /api/v1/webhooks/orders` com `Authorization: Bearer <token>` e o mesmo JSON da criação manual de pedido. O token é exibido só na criação ou rotação. A API não identifica endereços por texto nem sobrescreve pedidos existentes, e não inclui conectores específicos de fornecedores.
+**Webhook:** crie a integração na área de administração. Envie `POST /api/v1/webhooks/orders` com `Authorization: Bearer <token>`. O webhook mantém o contrato com `address_id`, `product_package_id` e `package_quantity`, sem cadastrar o endereço por texto nem sobrescrever pedidos existentes. O token é exibido só na criação ou rotação. O formulário manual usa o contrato de pedidos com endereço embutido e `total_weight_kg`.
 
 ## Verificação
 

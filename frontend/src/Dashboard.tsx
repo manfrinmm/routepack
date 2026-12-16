@@ -15,10 +15,11 @@ const display = (value: string | number | null, unit: string) => value === null 
 export function Dashboard() {
   const summary = useQuery({ queryKey: ['dashboard'], queryFn: () => api('/dashboard/summary', stats) })
   const warnings = useQuery({ queryKey: ['dashboard-alerts'], queryFn: () => api('/dashboard/alerts', alerts) })
-  return <section className="card">
-    <h1>Indicadores</h1>
-    <p>Indicadores do resultado mais recente de cada planejamento.</p>
-    {summary.data && <dl className="fields">
+  return <>
+    <div className="page-heading"><div><p className="eyebrow">Visão geral</p><h1>Indicadores</h1>
+      <p className="muted">Acompanhe o resultado mais recente de cada planejamento.</p></div></div>
+    {summary.isPending && <p role="status">Carregando indicadores…</p>}
+    {summary.data && <dl className="metrics">
       <div><dt>Pedidos pendentes</dt><dd>{summary.data.pending_orders}</dd></div>
       <div><dt>Planejamentos em processamento</dt><dd>{summary.data.processing_plans}</dd></div>
       <div><dt>Distância planejada</dt><dd>{display(summary.data.planned_distance_km, 'km')}</dd></div>
@@ -26,10 +27,10 @@ export function Dashboard() {
       <div><dt>Ocupação (peso)</dt><dd>{display(summary.data.occupancy.weight_occupancy_pct, '%')}</dd></div>
       <div><dt>Ocupação (volume)</dt><dd>{display(summary.data.occupancy.volume_occupancy_pct, '%')}</dd></div>
     </dl>}
-    {warnings.data && <ul>
+    {warnings.data && <section className="card"><h2>Pontos de atenção</h2><ul className="record-list">
       <li>{warnings.data.addresses_to_review} endereço(s) para revisar</li>
       <li>{warnings.data.unallocated_packages} embalagem(ns) não alocada(s)</li>
-    </ul>}
+    </ul></section>}
     {(summary.error || warnings.error) && <p role="alert">{(summary.error ?? warnings.error)?.message}</p>}
-  </section>
+  </>
 }
